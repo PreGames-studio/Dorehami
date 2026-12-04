@@ -310,27 +310,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # SwiftShader and ARM translation consume emulator RAM that does not
-        # represent a physical phone; do not treat these values as device proof.
+        # The shipping preset targets ARM64 only. The standalone test APK temporarily
+        # adds x86_64 to probe Godot's emulator startup, but that unsupported-on-this
+        # runner ABI is not a release target and must not gate a phone release.
         include:
-          - api: 34
-            target: google_apis
-            abi: ''
-            page_size: 4096
-            memory: 4096
-            label: api34-x86_64
           - api: 35
             target: google_apis
             abi: arm64-v8a
             page_size: 4096
             memory: 4096
             label: api35-arm64-translated
-          - api: 35
-            target: google_apis_ps16k
-            abi: ''
-            page_size: 16384
-            memory: 4096
-            label: api35-x86_64-16k
           - api: 35
             target: google_apis_ps16k
             abi: arm64-v8a
@@ -414,7 +403,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [locale, font]
+        # Exercise on the same ARM64 architecture as the shipping APK. The
+        # x86_64 Godot test binary is not a supported production target here.
+        include:
+          - scenario: locale
+            target: google_apis
+          - scenario: font
+            target: google_apis_ps16k
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -429,9 +424,9 @@ jobs:
       - name: Exercise three configuration changes on a disposable emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
-          target: google_apis
-          arch: x86_64
+          api-level: 35
+          target: ${{ matrix.target }}
+          arch: arm64-v8a
           disable-animations: true
           emulator-options: >-
             -no-snapshot -no-window -no-boot-anim -no-audio -camera-back none
