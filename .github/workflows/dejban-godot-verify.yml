@@ -16,7 +16,11 @@ on:
   workflow_dispatch:
     inputs:
       build_apk:
-        description: "Build and test a standalone Dezhban Android APK"
+        description: "Build and test a standalone Dezhban debug APK"
+        type: boolean
+        default: false
+      store_release:
+        description: "Build, test and publish an APK signed with the permanent release key"
         type: boolean
         default: false
 
@@ -25,7 +29,7 @@ permissions:
 
 concurrency:
   # A diagnostic-only push must not cancel an explicitly requested APK build.
-  group: dejban-godot-verify-${{ github.ref }}-${{ ((github.event_name == 'push' && contains(github.event.head_commit.message, '[build-apk]')) || (github.event_name == 'workflow_dispatch' && inputs.build_apk) || github.ref == 'refs/heads/main') && 'apk' || 'check' }}
+  group: dejban-godot-verify-${{ github.ref }}-${{ ((github.event_name == 'push' && contains(github.event.head_commit.message, '[build-apk]')) || (github.event_name == 'workflow_dispatch' && (inputs.build_apk || inputs.store_release)) || github.ref == 'refs/heads/main') && 'apk' || 'check' }}
   cancel-in-progress: true
 
 env:
@@ -95,7 +99,7 @@ jobs:
   standalone-native-16kb:
     name: Build 16 KiB-compatible Godot libraries (${{ matrix.abi }})
     if: >-
-      ${{ (github.event_name == 'workflow_dispatch' && inputs.build_apk) ||
+      ${{ (github.event_name == 'workflow_dispatch' && (inputs.build_apk || inputs.store_release)) ||
           (github.event_name == 'push' && (github.ref == 'refs/heads/main' ||
            (startsWith(github.ref, 'refs/heads/arena/') && contains(github.event.head_commit.message, '[build-apk]')))) }}
     runs-on: ubuntu-latest
@@ -134,7 +138,7 @@ jobs:
     name: Build and validate standalone Dezhban APK
     needs: [verify, standalone-native-16kb]
     if: >-
-      ${{ (github.event_name == 'workflow_dispatch' && inputs.build_apk) ||
+      ${{ (github.event_name == 'workflow_dispatch' && (inputs.build_apk || inputs.store_release)) ||
           (github.event_name == 'push' && (github.ref == 'refs/heads/main' ||
            (startsWith(github.ref, 'refs/heads/arena/') && contains(github.event.head_commit.message, '[build-apk]')))) }}
     runs-on: ubuntu-latest
@@ -168,6 +172,10 @@ jobs:
           mkdir -p "$templates"
           unzip -joq "$RUNNER_TEMP/templates.tpz" 'templates/android_debug.apk' -d "$templates"
           test -s "$templates/android_debug.apk"
+          if [ "${{ inputs.store_release }}" = 'true' ]; then
+            unzip -joq "$RUNNER_TEMP/templates.tpz" 'templates/android_release.apk' -d "$templates"
+            test -s "$templates/android_release.apk"
+          fi
           rm "$RUNNER_TEMP/templates.tpz"
 
       - name: Download rebuilt ARM64 libraries
@@ -189,6 +197,13 @@ jobs:
           python3 games/dejban/tools/patch_android_manifest_config.py \
             "$RUNNER_TEMP/android_debug-16k.apk" "$templates/android_debug.apk"
           python3 games/dejban/tools/patch_android_manifest_config.py --verify "$templates/android_debug.apk"
+          if [ "${{ inputs.store_release }}" = 'true' ]; then
+            python3 games/dejban/tools/replace_android_template_libraries.py \
+              "$templates/android_release.apk" "$RUNNER_TEMP/godot16k" "$RUNNER_TEMP/android_release-16k.apk"
+            python3 games/dejban/tools/patch_android_manifest_config.py \
+              "$RUNNER_TEMP/android_release-16k.apk" "$templates/android_release.apk"
+            python3 games/dejban/tools/patch_android_manifest_config.py --verify "$templates/android_release.apk"
+          fi
 
       - name: Configure a temporary debug signing key
         run: |
@@ -210,7 +225,48 @@ jobs:
           export/android/debug_keystore_pass = "android"
           EOF
 
-      - name: Enable phone and emulator architectures in this build only
+      - name: Configure permanent Android release signing
+        if: ${{ inputs.store_release }}
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.DEZH_RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.DEZH_RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.DEZH_RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.DEZH_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = 'refs/heads/main' || { echo 'Permanent store signing is allowed only from main.' >&2; exit 1; }
+          test -n "$RELEASE_KEYSTORE_B64" || { echo 'Missing DEZH_RELEASE_KEYSTORE_BASE64 repository secret.' >&2; exit 1; }
+          test -n "$RELEASE_STORE_PASSWORD" || { echo 'Missing DEZH_RELEASE_KEYSTORE_PASSWORD repository secret.' >&2; exit 1; }
+          test -n "$RELEASE_KEY_ALIAS" || { echo 'Missing DEZH_RELEASE_KEY_ALIAS repository secret.' >&2; exit 1; }
+          test -n "$RELEASE_KEY_PASSWORD" || { echo 'Missing DEZH_RELEASE_KEY_PASSWORD repository secret.' >&2; exit 1; }
+          key="$RUNNER_TEMP/dezhban-release.p12"
+          printf '%s' "$RELEASE_KEYSTORE_B64" | base64 --decode > "$key"
+          chmod 600 "$key"
+          python3 - "$key" <<'PY'
+          from pathlib import Path
+          import json, os, sys
+          path = Path('games/dejban/godot/export_presets.cfg')
+          text = path.read_text(encoding='utf-8')
+          values = {
+              'keystore/release': sys.argv[1],
+              'keystore/release_user': os.environ['RELEASE_KEY_ALIAS'],
+              'keystore/release_password': os.environ['RELEASE_KEY_PASSWORD'],
+          }
+          lines = text.splitlines()
+          for key, value in values.items():
+              entry = f'{key}={json.dumps(value)}'
+              indexes = [i for i, line in enumerate(lines) if line.startswith(key + '=')]
+              if len(indexes) > 1:
+                  raise SystemExit(f'Duplicate Android signing option: {key}')
+              if indexes:
+                  lines[indexes[0]] = entry
+              else:
+                  lines.append(entry)
+          path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+          PY
+
+      - name: Enable diagnostic emulator architectures for debug builds only
+        if: ${{ !inputs.store_release }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -233,8 +289,13 @@ jobs:
           set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE/dist"
           godot --headless --path . --import 2>&1 | tail -40
-          godot --headless --path . --export-debug "Android" \
-            "$GITHUB_WORKSPACE/dist/dezhban.apk" 2>&1 | tee "$RUNNER_TEMP/export.log"
+          if [ "${{ inputs.store_release }}" = 'true' ]; then
+            godot --headless --path . --export-release "Android" \
+              "$GITHUB_WORKSPACE/dist/dezhban.apk" 2>&1 | tee "$RUNNER_TEMP/export.log"
+          else
+            godot --headless --path . --export-debug "Android" \
+              "$GITHUB_WORKSPACE/dist/dezhban.apk" 2>&1 | tee "$RUNNER_TEMP/export.log"
+          fi
           test -s "$GITHUB_WORKSPACE/dist/dezhban.apk"
 
       - name: Verify APK contents, manifest and signature
@@ -250,16 +311,16 @@ jobs:
           grep -F "package: name='com.gf2227.dezhban'" "$RUNNER_TEMP/badging.txt"
           grep -F 'launchable-activity:' "$RUNNER_TEMP/badging.txt"
           unzip -tq "$apk"
-          python3 - "$apk" <<'PY'
+          STORE_RELEASE='${{ inputs.store_release }}' python3 - "$apk" <<'PY'
           from pathlib import Path
           from zipfile import ZipFile
-          import sys
+          import os, sys
           apk = Path(sys.argv[1])
           with ZipFile(apk) as z:
               files = set(z.namelist())
+              abis = ("arm64-v8a",) if os.environ.get("STORE_RELEASE") == "true" else ("armeabi-v7a", "arm64-v8a", "x86_64")
               required = ["assets/project.binary"] + [
-                  f"lib/{abi}/libgodot_android.so"
-                  for abi in ("armeabi-v7a", "arm64-v8a", "x86_64")
+                  f"lib/{abi}/libgodot_android.so" for abi in abis
               ]
               for name in required:
                   if name not in files:
@@ -282,6 +343,26 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Confirm the APK uses the permanent release certificate
+        if: ${{ inputs.store_release }}
+        env:
+          RELEASE_STORE_PASSWORD: ${{ secrets.DEZH_RELEASE_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f -printf '%h\n' | sort -V | tail -1)
+          expected=$(openssl pkcs12 -in "$RUNNER_TEMP/dezhban-release.p12" \
+            -passin env:RELEASE_STORE_PASSWORD -clcerts -nokeys 2>/dev/null \
+            | openssl x509 -noout -fingerprint -sha256 \
+            | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          actual=$("$tools/apksigner" verify --verbose --print-certs dist/dezhban.apk \
+            | awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print tolower($2); exit}' \
+            | tr -d ':')
+          test -n "$expected" && test "$actual" = "$expected" || {
+            echo 'APK signing certificate does not match the configured permanent release key.' >&2
+            exit 1
+          }
+          echo "Verified permanent certificate fingerprint: $expected"
+
       - name: Verify 16 KiB native compatibility in the signed APK
         run: |
           set -euo pipefail
@@ -302,7 +383,7 @@ jobs:
     name: Install and launch standalone APK (${{ matrix.label }})
     needs: standalone-apk
     if: >-
-      ${{ (github.event_name == 'workflow_dispatch' && inputs.build_apk) ||
+      ${{ (github.event_name == 'workflow_dispatch' && (inputs.build_apk || inputs.store_release)) ||
           (github.event_name == 'push' && (github.ref == 'refs/heads/main' ||
            (startsWith(github.ref, 'refs/heads/arena/') && contains(github.event.head_commit.message, '[build-apk]')))) }}
     runs-on: ubuntu-latest
@@ -310,27 +391,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # SwiftShader and ARM translation consume emulator RAM that does not
-        # represent a physical phone; do not treat these values as device proof.
+        # The shipping preset targets ARM64 only. The standalone test APK temporarily
+        # adds x86_64 to probe Godot's emulator startup, but that unsupported-on-this
+        # runner ABI is not a release target and must not gate a phone release.
         include:
-          - api: 34
-            target: google_apis
-            abi: ''
-            page_size: 4096
-            memory: 4096
-            label: api34-x86_64
           - api: 35
             target: google_apis
             abi: arm64-v8a
             page_size: 4096
             memory: 4096
             label: api35-arm64-translated
-          - api: 35
-            target: google_apis_ps16k
-            abi: ''
-            page_size: 16384
-            memory: 4096
-            label: api35-x86_64-16k
           - api: 35
             target: google_apis_ps16k
             abi: arm64-v8a
@@ -359,7 +429,7 @@ jobs:
         with:
           api-level: ${{ matrix.api }}
           target: ${{ matrix.target }}
-          arch: x86_64
+          arch: ${{ inputs.store_release && 'arm64-v8a' || 'x86_64' }}
           force-avd-creation: false
           disable-animations: true
           emulator-options: >-
@@ -406,7 +476,7 @@ jobs:
     name: Exercise Android configuration changes (${{ matrix.scenario }})
     needs: standalone-apk
     if: >-
-      ${{ (github.event_name == 'workflow_dispatch' && inputs.build_apk) ||
+      ${{ (github.event_name == 'workflow_dispatch' && (inputs.build_apk || inputs.store_release)) ||
           (github.event_name == 'push' && (github.ref == 'refs/heads/main' ||
            (startsWith(github.ref, 'refs/heads/arena/') && contains(github.event.head_commit.message, '[build-apk]')))) }}
     runs-on: ubuntu-latest
@@ -414,7 +484,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [locale, font]
+        # Exercise on the same ARM64 architecture as the shipping APK. The
+        # x86_64 Godot test binary is not a supported production target here.
+        include:
+          - scenario: locale
+            target: google_apis
+            page_size: 4096
+          - scenario: font
+            target: google_apis_ps16k
+            page_size: 16384
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -429,14 +507,14 @@ jobs:
       - name: Exercise three configuration changes on a disposable emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
-          target: google_apis
-          arch: x86_64
+          api-level: 35
+          target: ${{ matrix.target }}
+          arch: arm64-v8a
           disable-animations: true
           emulator-options: >-
             -no-snapshot -no-window -no-boot-anim -no-audio -camera-back none
             -gpu swiftshader_indirect -memory 4096
-          script: bash games/dejban/tools/diagnose_android_recreation.sh apk/dezhban.apk 4096 '${{ matrix.scenario }}' 3 > lifecycle-check.log 2>&1
+          script: bash games/dejban/tools/diagnose_android_recreation.sh apk/dezhban.apk '${{ matrix.page_size }}' '${{ matrix.scenario }}' 3 > lifecycle-check.log 2>&1
       - name: Surface lifecycle diagnostics
         if: always()
         run: |
@@ -461,7 +539,7 @@ jobs:
     name: Install through the visible Android installer (${{ matrix.label }})
     needs: standalone-apk
     if: >-
-      ${{ (github.event_name == 'workflow_dispatch' && inputs.build_apk) ||
+      ${{ (github.event_name == 'workflow_dispatch' && (inputs.build_apk || inputs.store_release)) ||
           (github.event_name == 'push' && (github.ref == 'refs/heads/main' ||
            (startsWith(github.ref, 'refs/heads/arena/') && contains(github.event.head_commit.message, '[build-apk]')))) }}
     runs-on: ubuntu-latest
@@ -497,7 +575,7 @@ jobs:
         with:
           api-level: 35
           target: ${{ matrix.target }}
-          arch: x86_64
+          arch: ${{ inputs.store_release && 'arm64-v8a' || 'x86_64' }}
           force-avd-creation: false
           disable-animations: true
           emulator-options: >-
@@ -525,7 +603,9 @@ jobs:
     name: Publish the verified standalone APK
     needs: [standalone-device-check, standalone-ui-check, standalone-lifecycle-check]
     if: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      ${{ (github.ref == 'refs/heads/main' &&
+           ((github.event_name == 'push') ||
+            (github.event_name == 'workflow_dispatch' && (inputs.build_apk || inputs.store_release)))) ||
           (startsWith(github.ref, 'refs/heads/arena/') &&
            ((github.event_name == 'workflow_dispatch' && inputs.build_apk) ||
             (github.event_name == 'push' && contains(github.event.head_commit.message, '[build-apk]')))) }}
@@ -544,21 +624,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Rule 5 keeps the direct link fixed for both main and explicitly
-          # requested branch builds. Never label a branch build as main.
-          tag=apk-latest
-          if [ "$GITHUB_REF" = 'refs/heads/main' ]; then
-            title='Dezhban standalone APK (latest main)'
+          # Debug builds keep their existing rolling link. A store release uses
+          # a separate immutable-purpose tag and is only emitted after the same
+          # ARM64 4 KiB/16 KiB install, launch and lifecycle gates pass.
+          if [ "${{ inputs.store_release }}" = 'true' ]; then
+            tag=bazaar-release
+            title="Dezhban release-signed APK (build ${GITHUB_SHA::12})"
+            signing_note='Signed with the configured permanent release certificate.'
           else
-            title="Dezhban standalone APK (requested build: $GITHUB_REF_NAME)"
+            tag=apk-latest
+            if [ "$GITHUB_REF" = 'refs/heads/main' ]; then
+              title='Dezhban standalone APK (latest main)'
+            else
+              title="Dezhban standalone APK (requested build: $GITHUB_REF_NAME)"
+            fi
+            signing_note='This APK uses a temporary debug signing key and is not for store submission.'
           fi
           apk=apk/dezhban.apk
           sum=$(sha256sum "$apk" | cut -d' ' -f1)
           url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${tag}/dezhban.apk"
-          notes="Standalone Dezhban debug APK for ${GITHUB_REF_NAME} at ${GITHUB_SHA}.
-          This APK was signature-checked and fresh-installed/launched on Android emulators with 4 KiB and 16 KiB pages, including translated ARM64, and installed through the visible Android installer.
-          It uses a temporary debug signing key, so it may not update an existing installation signed with a different key.
-          Native 64-bit libraries are checked for 16 KiB alignment. The emulators use 4–5 GiB RAM; translated ARM testing does not replace testing on a physical ARM phone.
+          notes="Standalone Dezhban APK for ${GITHUB_REF_NAME} at ${GITHUB_SHA}.
+          This APK was signature-checked and passed the configured ARM64 4 KiB and 16 KiB emulator tests and visible Android installer checks.
+          ${signing_note}
+          Native libraries are checked for 16 KiB alignment; translated ARM testing does not replace testing on a physical ARM phone.
           SHA-256: ${sum}"
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
