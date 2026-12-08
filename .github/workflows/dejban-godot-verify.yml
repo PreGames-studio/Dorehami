@@ -242,6 +242,15 @@ jobs:
           key="$RUNNER_TEMP/dezhban-release.p12"
           printf '%s' "$RELEASE_KEYSTORE_B64" | base64 --decode > "$key"
           chmod 600 "$key"
+          # Trim accidental surrounding whitespace from the password secret and
+          # fail early with an actionable message instead of exporting first.
+          RELEASE_STORE_PASSWORD=$(python3 -c 'import os,sys; sys.stdout.write(os.environ["RELEASE_STORE_PASSWORD"].strip())')
+          export RELEASE_STORE_PASSWORD
+          if ! openssl pkcs12 -in "$key" -passin env:RELEASE_STORE_PASSWORD -nokeys >/dev/null 2>&1; then
+            echo 'Decoded release keystore cannot be opened with DEZH_RELEASE_KEYSTORE_PASSWORD.' >&2
+            echo 'The base64 secret decoded, but the store password does not match the keystore (or the secret contains hidden characters).' >&2
+            exit 1
+          fi
           python3 - "$key" <<'PY'
           from pathlib import Path
           import json, os, sys
@@ -347,20 +356,41 @@ jobs:
         if: ${{ inputs.store_release }}
         env:
           RELEASE_STORE_PASSWORD: ${{ secrets.DEZH_RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.DEZH_RELEASE_KEY_ALIAS }}
         run: |
           set -euo pipefail
           tools=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f -printf '%h\n' | sort -V | tail -1)
+          RELEASE_STORE_PASSWORD=$(python3 -c 'import os,sys; sys.stdout.write(os.environ["RELEASE_STORE_PASSWORD"].strip())')
           expected=$(openssl pkcs12 -in "$RUNNER_TEMP/dezhban-release.p12" \
             -passin env:RELEASE_STORE_PASSWORD -clcerts -nokeys 2>/dev/null \
             | openssl x509 -noout -fingerprint -sha256 \
             | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          if [ -z "$expected" ]; then
+            # Fall back to Java's keytool, the same keystore implementation used
+            # by the Android signing toolchain.
+            expected=$(keytool -list -v \
+              -keystore "$RUNNER_TEMP/dezhban-release.p12" -storetype PKCS12 \
+              -storepass "$RELEASE_STORE_PASSWORD" -alias "$RELEASE_KEY_ALIAS" 2>/dev/null \
+              | awk -F': ' '/SHA256:/{print tolower($2); exit}' | tr -d ':')
+          fi
           actual=$("$tools/apksigner" verify --verbose --print-certs dist/dezhban.apk \
             | awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print tolower($2); exit}' \
             | tr -d ':')
-          test -n "$expected" && test "$actual" = "$expected" || {
-            echo 'APK signing certificate does not match the configured permanent release key.' >&2
+          if [ -z "$expected" ]; then
+            echo 'Could not read the certificate from the decoded release keystore (checked with openssl and keytool).' >&2
+            echo 'Check DEZH_RELEASE_KEYSTORE_BASE64 and DEZH_RELEASE_KEYSTORE_PASSWORD repository secrets.' >&2
             exit 1
-          }
+          fi
+          if [ -z "$actual" ]; then
+            echo 'apksigner did not report a Signer #1 certificate SHA-256 digest for dist/dezhban.apk.' >&2
+            exit 1
+          fi
+          if [ "$actual" != "$expected" ]; then
+            echo 'APK signing certificate does not match the configured permanent release key.' >&2
+            echo "Expected (from release keystore): $expected" >&2
+            echo "Actual (signer of dist/dezhban.apk): $actual" >&2
+            exit 1
+          fi
           echo "Verified permanent certificate fingerprint: $expected"
 
       - name: Verify 16 KiB native compatibility in the signed APK
