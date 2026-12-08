@@ -481,14 +481,47 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Ensure ANDROID_HOME is set
+        run: |
+          if [ -z "${ANDROID_HOME:-}" ]; then
+            sudo mkdir -p /usr/local/lib/android/sdk
+            sudo chown -R "$(id -u):$(id -g)" /usr/local/lib/android/sdk
+            echo 'ANDROID_HOME=/usr/local/lib/android/sdk' >> "$GITHUB_ENV"
+            echo 'ANDROID_SDK_ROOT=/usr/local/lib/android/sdk' >> "$GITHUB_ENV"
+            echo 'ANDROID_HOME was unset; normalized to /usr/local/lib/android/sdk'
+          else
+            echo "ANDROID_HOME is set: $ANDROID_HOME"
+            ls -ld "$ANDROID_HOME" || true
+          fi
+
       - name: Diagnose Android toolchain
         run: |
-          set -x
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          java -version 2>&1 || true
-          which sdkmanager avdmanager emulator adb || true
-          sdkmanager --version 2>&1 | tail -1 || true
-          ls -l /dev/kvm || true
+          {
+            echo "ANDROID_HOME=${ANDROID_HOME:-<unset>}"
+            echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-<unset>}"
+            echo "JAVA_HOME=${JAVA_HOME:-<unset>}"
+            echo "--- java -version"
+            java -version 2>&1 | head -3 || true
+            echo "--- which"
+            which sdkmanager avdmanager emulator adb || true
+            echo "--- ls ANDROID_HOME"
+            ls -ld "${ANDROID_HOME:-/nonexistent}" 2>&1 || true
+            echo "--- ls cmdline-tools"
+            ls -l "${ANDROID_HOME:-/nonexistent}/cmdline-tools" 2>&1 || true
+            echo "--- sdkmanager --version"
+            sdkmanager --version 2>&1 | head -3 || true
+            echo "--- sdkmanager --list_installed"
+            sdkmanager --list_installed 2>&1 | head -15 || true
+            echo "--- yes | sdkmanager --licenses (tail)"
+            yes | sdkmanager --licenses 2>&1 | tail -5 || true
+          } > diag.txt 2>&1
+          python3 - <<'PY'
+          from pathlib import Path
+          text = Path('diag.txt').read_text(errors='replace')[-9000:]
+          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print('::notice title=dezhban-sdk-diag::' + text)
+          PY
+          exit 0
 
       - name: Three fresh installs and launches without test-only override
         uses: reactivecircus/android-emulator-runner@v2
@@ -577,14 +610,47 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Ensure ANDROID_HOME is set
+        run: |
+          if [ -z "${ANDROID_HOME:-}" ]; then
+            sudo mkdir -p /usr/local/lib/android/sdk
+            sudo chown -R "$(id -u):$(id -g)" /usr/local/lib/android/sdk
+            echo 'ANDROID_HOME=/usr/local/lib/android/sdk' >> "$GITHUB_ENV"
+            echo 'ANDROID_SDK_ROOT=/usr/local/lib/android/sdk' >> "$GITHUB_ENV"
+            echo 'ANDROID_HOME was unset; normalized to /usr/local/lib/android/sdk'
+          else
+            echo "ANDROID_HOME is set: $ANDROID_HOME"
+            ls -ld "$ANDROID_HOME" || true
+          fi
+
       - name: Diagnose Android toolchain
         run: |
-          set -x
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          java -version 2>&1 || true
-          which sdkmanager avdmanager emulator adb || true
-          sdkmanager --version 2>&1 | tail -1 || true
-          ls -l /dev/kvm || true
+          {
+            echo "ANDROID_HOME=${ANDROID_HOME:-<unset>}"
+            echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-<unset>}"
+            echo "JAVA_HOME=${JAVA_HOME:-<unset>}"
+            echo "--- java -version"
+            java -version 2>&1 | head -3 || true
+            echo "--- which"
+            which sdkmanager avdmanager emulator adb || true
+            echo "--- ls ANDROID_HOME"
+            ls -ld "${ANDROID_HOME:-/nonexistent}" 2>&1 || true
+            echo "--- ls cmdline-tools"
+            ls -l "${ANDROID_HOME:-/nonexistent}/cmdline-tools" 2>&1 || true
+            echo "--- sdkmanager --version"
+            sdkmanager --version 2>&1 | head -3 || true
+            echo "--- sdkmanager --list_installed"
+            sdkmanager --list_installed 2>&1 | head -15 || true
+            echo "--- yes | sdkmanager --licenses (tail)"
+            yes | sdkmanager --licenses 2>&1 | tail -5 || true
+          } > diag.txt 2>&1
+          python3 - <<'PY'
+          from pathlib import Path
+          text = Path('diag.txt').read_text(errors='replace')[-9000:]
+          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print('::notice title=dezhban-sdk-diag::' + text)
+          PY
+          exit 0
       - name: Exercise three configuration changes on a disposable emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -662,14 +728,47 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Ensure ANDROID_HOME is set
+        run: |
+          if [ -z "${ANDROID_HOME:-}" ]; then
+            sudo mkdir -p /usr/local/lib/android/sdk
+            sudo chown -R "$(id -u):$(id -g)" /usr/local/lib/android/sdk
+            echo 'ANDROID_HOME=/usr/local/lib/android/sdk' >> "$GITHUB_ENV"
+            echo 'ANDROID_SDK_ROOT=/usr/local/lib/android/sdk' >> "$GITHUB_ENV"
+            echo 'ANDROID_HOME was unset; normalized to /usr/local/lib/android/sdk'
+          else
+            echo "ANDROID_HOME is set: $ANDROID_HOME"
+            ls -ld "$ANDROID_HOME" || true
+          fi
+
       - name: Diagnose Android toolchain
         run: |
-          set -x
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          java -version 2>&1 || true
-          which sdkmanager avdmanager emulator adb || true
-          sdkmanager --version 2>&1 | tail -1 || true
-          ls -l /dev/kvm || true
+          {
+            echo "ANDROID_HOME=${ANDROID_HOME:-<unset>}"
+            echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-<unset>}"
+            echo "JAVA_HOME=${JAVA_HOME:-<unset>}"
+            echo "--- java -version"
+            java -version 2>&1 | head -3 || true
+            echo "--- which"
+            which sdkmanager avdmanager emulator adb || true
+            echo "--- ls ANDROID_HOME"
+            ls -ld "${ANDROID_HOME:-/nonexistent}" 2>&1 || true
+            echo "--- ls cmdline-tools"
+            ls -l "${ANDROID_HOME:-/nonexistent}/cmdline-tools" 2>&1 || true
+            echo "--- sdkmanager --version"
+            sdkmanager --version 2>&1 | head -3 || true
+            echo "--- sdkmanager --list_installed"
+            sdkmanager --list_installed 2>&1 | head -15 || true
+            echo "--- yes | sdkmanager --licenses (tail)"
+            yes | sdkmanager --licenses 2>&1 | tail -5 || true
+          } > diag.txt 2>&1
+          python3 - <<'PY'
+          from pathlib import Path
+          text = Path('diag.txt').read_text(errors='replace')[-9000:]
+          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print('::notice title=dezhban-sdk-diag::' + text)
+          PY
+          exit 0
       - name: Install through Android's package installer
         uses: reactivecircus/android-emulator-runner@v2
         with:
