@@ -14,6 +14,7 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 from verify_elf_16kb import PAGE_SIZE, validate_elf
 
 ABIS = ("arm64-v8a", "x86_64")
+SUPPORTED_ABIS = ABIS
 REQUIRED = ("libgodot_android.so", "libc++_shared.so")
 
 
@@ -26,7 +27,7 @@ def zip_data_offset(raw, item) -> int:
     return item.header_offset + 30 + name_size + extra_size
 
 
-def check_apk(apk: Path, aapt: str) -> None:
+def check_apk(apk: Path, aapt: str, abis: tuple[str, ...] = ABIS) -> None:
     output = subprocess.run(
         [aapt, "dump", "xmltree", str(apk), "AndroidManifest.xml"],
         check=True, capture_output=True, text=True,
@@ -38,14 +39,14 @@ def check_apk(apk: Path, aapt: str) -> None:
         duplicates = [name for name, count in counts.items() if count != 1]
         if duplicates:
             raise ValueError(f"Duplicate ZIP entries: {duplicates}")
-        for abi in ABIS:
+        for abi in abis:
             for name in REQUIRED:
                 required = f"lib/{abi}/{name}"
                 if required not in counts:
                     raise ValueError(f"Missing 64-bit native library: {required}")
         files = [
             item for item in items
-            if any(item.filename.startswith(f"lib/{abi}/") for abi in ABIS)
+            if any(item.filename.startswith(f"lib/{abi}/") for abi in abis)
             and item.filename.endswith(".so")
         ]
         if not files:
@@ -76,11 +77,21 @@ def check_apk(apk: Path, aapt: str) -> None:
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        print(f"Usage: {sys.argv[0]} APK PATH_TO_AAPT", file=sys.stderr)
+    if len(sys.argv) not in (3, 4):
+        print(f"Usage: {sys.argv[0]} APK PATH_TO_AAPT [COMMA_SEPARATED_ABIS]", file=sys.stderr)
         return 2
+    abis = ABIS
+    if len(sys.argv) == 4:
+        abis = tuple(part.strip() for part in sys.argv[3].split(",") if part.strip())
+        if not abis:
+            print("Explicit ABIs must name at least one architecture", file=sys.stderr)
+            return 2
+        unknown = [abi for abi in abis if abi not in SUPPORTED_ABIS]
+        if unknown:
+            print(f"Unsupported 64-bit ABI(s): {', '.join(unknown)}", file=sys.stderr)
+            return 2
     try:
-        check_apk(Path(sys.argv[1]), sys.argv[2])
+        check_apk(Path(sys.argv[1]), sys.argv[2], abis)
     except (BadZipFile, OSError, subprocess.CalledProcessError, ValueError) as error:
         print(f"APK 16 KiB validation failed: {error}", file=sys.stderr)
         return 1

@@ -195,10 +195,10 @@ class ApkValidationTests(unittest.TestCase):
             subprocess.run(["cc", "-shared", "-fPIC", f"-Wl,-z,max-page-size={size}", str(c), "-o", str(file)], check=True)
             self.binaries[size] = file.read_bytes()
 
-    def package(self, size=16384, compression=ZIP_DEFLATED, omit=None, wrong_abi=None, align_stored=False):
+    def package(self, size=16384, compression=ZIP_DEFLATED, omit=None, wrong_abi=None, align_stored=False, abis=("arm64-v8a", "x86_64")):
         with ZipFile(self.apk, "w") as z:
             z.writestr("AndroidManifest.xml", b"dummy")
-            for abi in ("arm64-v8a", "x86_64"):
+            for abi in abis:
                 for name in ("libgodot_android.so", "libc++_shared.so"):
                     item = f"lib/{abi}/{name}"
                     if item == omit:
@@ -213,10 +213,11 @@ class ApkValidationTests(unittest.TestCase):
                         info.extra = struct.pack("<HH", 0xD935, padding - 4) + b"\0" * (padding - 4)
                     z.writestr(info, data)
 
-    def run_check(self):
-        return subprocess.run(
-            ["python3", str(TOOLS / "verify_apk_16kb.py"), str(self.apk), str(self.aapt)], capture_output=True,
-        )
+    def run_check(self, abis=None):
+        command = ["python3", str(TOOLS / "verify_apk_16kb.py"), str(self.apk), str(self.aapt)]
+        if abis is not None:
+            command.append(abis)
+        return subprocess.run(command, capture_output=True)
 
     def test_accepts_compressed_16k_libraries_when_extraction_enabled(self):
         self.package()
@@ -251,6 +252,20 @@ class ApkValidationTests(unittest.TestCase):
         self.aapt.write_text('#!/bin/sh\necho "A: android:extractNativeLibs=(type 0x12)0x0"\n')
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_arm64_only_apk_passes_when_requested(self):
+        self.package(abis=("arm64-v8a",))
+        result = self.run_check("arm64-v8a")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_arm64_only_apk_fails_with_default_requirements(self):
+        self.package(abis=("arm64-v8a",))
+        self.assertNotEqual(self.run_check().returncode, 0)
+
+    def test_rejects_unsupported_explicit_abis(self):
+        self.package()
+        result = self.run_check("arm64-v8a,armeabi-v7a")
+        self.assertEqual(result.returncode, 2)
 
     def test_rejects_duplicate_apk_entries(self):
         import warnings
