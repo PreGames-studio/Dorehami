@@ -445,14 +445,12 @@ jobs:
         # natively (KVM on ARM) instead of translation on x86_64, which could
         # not boot API 35 within the boot timeout.
         include:
-          - api: 35
-            target: google_apis
+          - target: google_apis
             abi: arm64-v8a
             page_size: 4096
             memory: 4096
             label: api35-arm64-translated
-          - api: 35
-            target: google_apis_ps16k
+          - target: google_apis_ps16k
             abi: arm64-v8a
             page_size: 16384
             memory: 5120
@@ -494,48 +492,115 @@ jobs:
             ls -ld "$ANDROID_HOME" || true
           fi
 
-      - name: Diagnose Android toolchain
+      - name: Install Android SDK components
         run: |
-          {
-            echo "ANDROID_HOME=${ANDROID_HOME:-<unset>}"
-            echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-<unset>}"
-            echo "JAVA_HOME=${JAVA_HOME:-<unset>}"
-            echo "--- java -version"
-            java -version 2>&1 | head -3 || true
-            echo "--- which"
-            which sdkmanager avdmanager emulator adb || true
-            echo "--- ls ANDROID_HOME"
-            ls -ld "${ANDROID_HOME:-/nonexistent}" 2>&1 || true
-            echo "--- ls cmdline-tools"
-            ls -l "${ANDROID_HOME:-/nonexistent}/cmdline-tools" 2>&1 || true
-            echo "--- sdkmanager --version"
-            sdkmanager --version 2>&1 | head -3 || true
-            echo "--- sdkmanager --list_installed"
-            sdkmanager --list_installed 2>&1 | head -15 || true
-            echo "--- yes | sdkmanager --licenses (tail)"
-            yes | sdkmanager --licenses 2>&1 | tail -5 || true
-          } > diag.txt 2>&1
-          python3 - <<'PY'
+          set +e
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          echo "$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          log="$RUNNER_TEMP/sdk-setup.log"
+          (
+            set -e
+            cd "$RUNNER_TEMP"
+            if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+              curl -fSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip
+              rm -rf "$ANDROID_HOME/cmdline-tools"
+              mkdir -p "$ANDROID_HOME/cmdline-tools"
+              unzip -o -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+              mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+            fi
+            sdkmanager --version
+            yes | sdkmanager --licenses > /dev/null || echo 'sdkmanager --licenses returned non-zero; continuing'
+            sdkmanager --install 'build-tools;37.0.0' platform-tools 'platforms;android-35'
+            sdkmanager --install emulator
+            sdkmanager --install "system-images;android-35;${{ matrix.target }};arm64-v8a"
+          ) > "$log" 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            tail -80 "$log"
+            python3 - "$log" <<'PY'
           from pathlib import Path
-          text = Path('diag.txt').read_text(errors='replace')[-9000:]
+          import sys
+          text = Path(sys.argv[1]).read_text(errors='replace')[-9000:]
           text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-          print('::notice title=dezhban-sdk-diag::' + text)
+          print('::error title=dezhban-sdk-install::' + text)
           PY
-          exit 0
+            exit $rc
+          fi
+          tail -20 "$log"
+
+      - name: Create AVD
+        run: |
+          set +e
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          log="$RUNNER_TEMP/avd.log"
+          ( echo no | avdmanager create avd --force -n test --package "system-images;android-35;${{ matrix.target }};arm64-v8a" ) > "$log" 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            tail -60 "$log"
+            python3 - "$log" <<'PY'
+          from pathlib import Path
+          import sys
+          text = Path(sys.argv[1]).read_text(errors='replace')[-9000:]
+          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print('::error title=dezhban-avd::' + text)
+          PY
+            exit $rc
+          fi
+          cat "$log"
+
+      - name: Launch emulator and wait for boot
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_SERIAL=emulator-5554
+          nohup emulator -port 5554 -avd test \
+            -no-snapshot -no-window -no-boot-anim -no-audio -camera-back none \
+            -gpu swiftshader_indirect -memory ${{ matrix.memory }} > boot.log 2>&1 &
+          echo "emulator pid: $!"
+          booted=''
+          for i in $(seq 1 300); do
+            state=$("$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+            if [ "$state" = '1' ]; then booted=1; echo "Emulator booted after ~$((i * 3))s"; break; fi
+            sleep 3
+          done
+          if [ -z "$booted" ]; then
+            tail -100 boot.log
+            python3 - boot.log <<'PY'
+          from pathlib import Path
+          import sys
+          text = Path(sys.argv[1]).read_text(errors='replace')[-9000:]
+          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print('::error title=dezhban-boot-timeout::' + text)
+          PY
+            exit 1
+          fi
+          for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+            "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell settings put global "$scale" 0 || true
+          done
+
 
       - name: Three fresh installs and launches without test-only override
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: ${{ matrix.api }}
-          target: ${{ matrix.target }}
-          arch: arm64-v8a
-          force-avd-creation: false
-          disable-animations: true
-          emulator-boot-timeout: 900
-          emulator-options: >-
-            -no-snapshot -no-window -no-boot-anim -no-audio -camera-back none
-            -gpu swiftshader_indirect -memory ${{ matrix.memory }}
-          script: bash games/dejban/tools/verify_standalone_apk_on_device.sh apk/dezhban.apk '${{ matrix.abi }}' '${{ matrix.page_size }}' 3 > device-check.log 2>&1
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_SERIAL=emulator-5554
+          set +e
+          bash games/dejban/tools/verify_standalone_apk_on_device.sh apk/dezhban.apk '${{ matrix.abi }}' '${{ matrix.page_size }}' 3 > device-check.log 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then tail -80 device-check.log; fi
+          exit $rc
+
+      - name: Stop the emulator
+        if: always()
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 emu kill 2>/dev/null || true
+          pkill -f 'emulator.*-port 5554' || true
+          true
 
       - name: Surface emulator diagnostics
         if: always()
@@ -588,9 +653,11 @@ jobs:
           - scenario: locale
             target: google_apis
             page_size: 4096
+            memory: 4096
           - scenario: font
             target: google_apis_ps16k
             page_size: 16384
+            memory: 5120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -623,46 +690,115 @@ jobs:
             ls -ld "$ANDROID_HOME" || true
           fi
 
-      - name: Diagnose Android toolchain
+      - name: Install Android SDK components
         run: |
-          {
-            echo "ANDROID_HOME=${ANDROID_HOME:-<unset>}"
-            echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-<unset>}"
-            echo "JAVA_HOME=${JAVA_HOME:-<unset>}"
-            echo "--- java -version"
-            java -version 2>&1 | head -3 || true
-            echo "--- which"
-            which sdkmanager avdmanager emulator adb || true
-            echo "--- ls ANDROID_HOME"
-            ls -ld "${ANDROID_HOME:-/nonexistent}" 2>&1 || true
-            echo "--- ls cmdline-tools"
-            ls -l "${ANDROID_HOME:-/nonexistent}/cmdline-tools" 2>&1 || true
-            echo "--- sdkmanager --version"
-            sdkmanager --version 2>&1 | head -3 || true
-            echo "--- sdkmanager --list_installed"
-            sdkmanager --list_installed 2>&1 | head -15 || true
-            echo "--- yes | sdkmanager --licenses (tail)"
-            yes | sdkmanager --licenses 2>&1 | tail -5 || true
-          } > diag.txt 2>&1
-          python3 - <<'PY'
+          set +e
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          echo "$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          log="$RUNNER_TEMP/sdk-setup.log"
+          (
+            set -e
+            cd "$RUNNER_TEMP"
+            if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+              curl -fSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip
+              rm -rf "$ANDROID_HOME/cmdline-tools"
+              mkdir -p "$ANDROID_HOME/cmdline-tools"
+              unzip -o -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+              mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+            fi
+            sdkmanager --version
+            yes | sdkmanager --licenses > /dev/null || echo 'sdkmanager --licenses returned non-zero; continuing'
+            sdkmanager --install 'build-tools;37.0.0' platform-tools 'platforms;android-35'
+            sdkmanager --install emulator
+            sdkmanager --install "system-images;android-35;${{ matrix.target }};arm64-v8a"
+          ) > "$log" 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            tail -80 "$log"
+            python3 - "$log" <<'PY'
           from pathlib import Path
-          text = Path('diag.txt').read_text(errors='replace')[-9000:]
+          import sys
+          text = Path(sys.argv[1]).read_text(errors='replace')[-9000:]
           text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-          print('::notice title=dezhban-sdk-diag::' + text)
+          print('::error title=dezhban-sdk-install::' + text)
           PY
-          exit 0
+            exit $rc
+          fi
+          tail -20 "$log"
+
+      - name: Create AVD
+        run: |
+          set +e
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          log="$RUNNER_TEMP/avd.log"
+          ( echo no | avdmanager create avd --force -n test --package "system-images;android-35;${{ matrix.target }};arm64-v8a" ) > "$log" 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            tail -60 "$log"
+            python3 - "$log" <<'PY'
+          from pathlib import Path
+          import sys
+          text = Path(sys.argv[1]).read_text(errors='replace')[-9000:]
+          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print('::error title=dezhban-avd::' + text)
+          PY
+            exit $rc
+          fi
+          cat "$log"
+
+      - name: Launch emulator and wait for boot
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_SERIAL=emulator-5554
+          nohup emulator -port 5554 -avd test \
+            -no-snapshot -no-window -no-boot-anim -no-audio -camera-back none \
+            -gpu swiftshader_indirect -memory ${{ matrix.memory }} > boot.log 2>&1 &
+          echo "emulator pid: $!"
+          booted=''
+          for i in $(seq 1 300); do
+            state=$("$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+            if [ "$state" = '1' ]; then booted=1; echo "Emulator booted after ~$((i * 3))s"; break; fi
+            sleep 3
+          done
+          if [ -z "$booted" ]; then
+            tail -100 boot.log
+            python3 - boot.log <<'PY'
+          from pathlib import Path
+          import sys
+          text = Path(sys.argv[1]).read_text(errors='replace')[-9000:]
+          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print('::error title=dezhban-boot-timeout::' + text)
+          PY
+            exit 1
+          fi
+          for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+            "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell settings put global "$scale" 0 || true
+          done
+
+
       - name: Exercise three configuration changes on a disposable emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: ${{ matrix.target }}
-          arch: arm64-v8a
-          disable-animations: true
-          emulator-boot-timeout: 900
-          emulator-options: >-
-            -no-snapshot -no-window -no-boot-anim -no-audio -camera-back none
-            -gpu swiftshader_indirect -memory 4096
-          script: bash games/dejban/tools/diagnose_android_recreation.sh apk/dezhban.apk '${{ matrix.page_size }}' '${{ matrix.scenario }}' 3 > lifecycle-check.log 2>&1
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_SERIAL=emulator-5554
+          set +e
+          bash games/dejban/tools/diagnose_android_recreation.sh apk/dezhban.apk '${{ matrix.page_size }}' '${{ matrix.scenario }}' 3 > lifecycle-check.log 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then tail -80 lifecycle-check.log; fi
+          exit $rc
+      - name: Stop the emulator
+        if: always()
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 emu kill 2>/dev/null || true
+          pkill -f 'emulator.*-port 5554' || true
+          true
+
       - name: Surface lifecycle diagnostics
         if: always()
         run: |
@@ -701,12 +837,15 @@ jobs:
           - target: google_apis
             page_size: 4096
             label: google-4k
+            memory: 4096
           - target: google_apis_playstore
             page_size: 4096
             label: playstore-4k
+            memory: 4096
           - target: google_apis_ps16k
             page_size: 16384
             label: google-16k
+            memory: 5120
     steps:
       - uses: actions/checkout@v4
       - name: Download the exact validated APK
@@ -741,47 +880,115 @@ jobs:
             ls -ld "$ANDROID_HOME" || true
           fi
 
-      - name: Diagnose Android toolchain
+      - name: Install Android SDK components
         run: |
-          {
-            echo "ANDROID_HOME=${ANDROID_HOME:-<unset>}"
-            echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-<unset>}"
-            echo "JAVA_HOME=${JAVA_HOME:-<unset>}"
-            echo "--- java -version"
-            java -version 2>&1 | head -3 || true
-            echo "--- which"
-            which sdkmanager avdmanager emulator adb || true
-            echo "--- ls ANDROID_HOME"
-            ls -ld "${ANDROID_HOME:-/nonexistent}" 2>&1 || true
-            echo "--- ls cmdline-tools"
-            ls -l "${ANDROID_HOME:-/nonexistent}/cmdline-tools" 2>&1 || true
-            echo "--- sdkmanager --version"
-            sdkmanager --version 2>&1 | head -3 || true
-            echo "--- sdkmanager --list_installed"
-            sdkmanager --list_installed 2>&1 | head -15 || true
-            echo "--- yes | sdkmanager --licenses (tail)"
-            yes | sdkmanager --licenses 2>&1 | tail -5 || true
-          } > diag.txt 2>&1
-          python3 - <<'PY'
+          set +e
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          echo "$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          log="$RUNNER_TEMP/sdk-setup.log"
+          (
+            set -e
+            cd "$RUNNER_TEMP"
+            if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+              curl -fSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip
+              rm -rf "$ANDROID_HOME/cmdline-tools"
+              mkdir -p "$ANDROID_HOME/cmdline-tools"
+              unzip -o -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+              mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+            fi
+            sdkmanager --version
+            yes | sdkmanager --licenses > /dev/null || echo 'sdkmanager --licenses returned non-zero; continuing'
+            sdkmanager --install 'build-tools;37.0.0' platform-tools 'platforms;android-35'
+            sdkmanager --install emulator
+            sdkmanager --install "system-images;android-35;${{ matrix.target }};arm64-v8a"
+          ) > "$log" 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            tail -80 "$log"
+            python3 - "$log" <<'PY'
           from pathlib import Path
-          text = Path('diag.txt').read_text(errors='replace')[-9000:]
+          import sys
+          text = Path(sys.argv[1]).read_text(errors='replace')[-9000:]
           text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-          print('::notice title=dezhban-sdk-diag::' + text)
+          print('::error title=dezhban-sdk-install::' + text)
           PY
-          exit 0
+            exit $rc
+          fi
+          tail -20 "$log"
+
+      - name: Create AVD
+        run: |
+          set +e
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          log="$RUNNER_TEMP/avd.log"
+          ( echo no | avdmanager create avd --force -n test --package "system-images;android-35;${{ matrix.target }};arm64-v8a" ) > "$log" 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            tail -60 "$log"
+            python3 - "$log" <<'PY'
+          from pathlib import Path
+          import sys
+          text = Path(sys.argv[1]).read_text(errors='replace')[-9000:]
+          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print('::error title=dezhban-avd::' + text)
+          PY
+            exit $rc
+          fi
+          cat "$log"
+
+      - name: Launch emulator and wait for boot
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_SERIAL=emulator-5554
+          nohup emulator -port 5554 -avd test \
+            -no-snapshot -no-window -no-boot-anim -no-audio -camera-back none \
+            -gpu swiftshader_indirect -memory ${{ matrix.memory }} > boot.log 2>&1 &
+          echo "emulator pid: $!"
+          booted=''
+          for i in $(seq 1 300); do
+            state=$("$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+            if [ "$state" = '1' ]; then booted=1; echo "Emulator booted after ~$((i * 3))s"; break; fi
+            sleep 3
+          done
+          if [ -z "$booted" ]; then
+            tail -100 boot.log
+            python3 - boot.log <<'PY'
+          from pathlib import Path
+          import sys
+          text = Path(sys.argv[1]).read_text(errors='replace')[-9000:]
+          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print('::error title=dezhban-boot-timeout::' + text)
+          PY
+            exit 1
+          fi
+          for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+            "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell settings put global "$scale" 0 || true
+          done
+
+
       - name: Install through Android's package installer
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: ${{ matrix.target }}
-          arch: arm64-v8a
-          force-avd-creation: false
-          disable-animations: true
-          emulator-boot-timeout: 900
-          emulator-options: >-
-            -no-snapshot -no-window -no-boot-anim -no-audio -camera-back none
-            -gpu swiftshader_indirect
-          script: bash games/dejban/tools/diagnose_apk_installer_ui.sh apk/dezhban.apk '${{ matrix.page_size }}' > installer-ui.log 2>&1
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_SERIAL=emulator-5554
+          set +e
+          bash games/dejban/tools/diagnose_apk_installer_ui.sh apk/dezhban.apk '${{ matrix.page_size }}' > installer-ui.log 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then tail -80 installer-ui.log; fi
+          exit $rc
+      - name: Stop the emulator
+        if: always()
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 emu kill 2>/dev/null || true
+          pkill -f 'emulator.*-port 5554' || true
+          true
+
       - name: Surface installer UI diagnostics
         if: always()
         run: |
