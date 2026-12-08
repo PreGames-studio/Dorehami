@@ -436,14 +436,14 @@ jobs:
       ${{ (github.event_name == 'workflow_dispatch' && (inputs.build_apk || inputs.store_release)) ||
           (github.event_name == 'push' && (github.ref == 'refs/heads/main' ||
            (startsWith(github.ref, 'refs/heads/arena/') && contains(github.event.head_commit.message, '[build-apk]')))) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        # The shipping preset targets ARM64 only. The standalone test APK temporarily
-        # adds x86_64 to probe Godot's emulator startup, but that unsupported-on-this
-        # runner ABI is not a release target and must not gate a phone release.
+        # The shipping preset targets ARM64 only. Run the ARM64 system images
+        # natively (KVM on ARM) instead of translation on x86_64, which could
+        # not boot API 35 within the boot timeout.
         include:
           - api: 35
             target: google_apis
@@ -472,21 +472,21 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
             | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+          sudo udevadm trigger --name-match=kvm || true
+          ls -l /dev/kvm || echo '::warning title=kvm::KVM device is not available on this runner; the emulator will fall back to software acceleration.'
 
       - name: Three fresh installs and launches without test-only override
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
           target: ${{ matrix.target }}
-          arch: ${{ inputs.store_release && 'arm64-v8a' || 'x86_64' }}
+          arch: arm64-v8a
           force-avd-creation: false
           disable-animations: true
+          emulator-boot-timeout: 900
           emulator-options: >-
             -no-snapshot -no-window -no-boot-anim -no-audio -camera-back none
             -gpu swiftshader_indirect -memory ${{ matrix.memory }}
-          # The ARM64 case uses the emulator's translation layer; it is not a
-          # substitute for testing on a physical ARM phone.
           script: bash games/dejban/tools/verify_standalone_apk_on_device.sh apk/dezhban.apk '${{ matrix.abi }}' '${{ matrix.page_size }}' 3 > device-check.log 2>&1
 
       - name: Surface emulator diagnostics
@@ -529,13 +529,13 @@ jobs:
       ${{ (github.event_name == 'workflow_dispatch' && (inputs.build_apk || inputs.store_release)) ||
           (github.event_name == 'push' && (github.ref == 'refs/heads/main' ||
            (startsWith(github.ref, 'refs/heads/arena/') && contains(github.event.head_commit.message, '[build-apk]')))) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        # Exercise on the same ARM64 architecture as the shipping APK. The
-        # x86_64 Godot test binary is not a supported production target here.
+        # Exercise on the same ARM64 architecture as the shipping APK, on
+        # native ARM runners with KVM (translated ARM emulation timed out).
         include:
           - scenario: locale
             target: google_apis
@@ -553,7 +553,8 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+          sudo udevadm trigger --name-match=kvm || true
+          ls -l /dev/kvm || echo '::warning title=kvm::KVM device is not available on this runner; the emulator will fall back to software acceleration.'
       - name: Exercise three configuration changes on a disposable emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -561,6 +562,7 @@ jobs:
           target: ${{ matrix.target }}
           arch: arm64-v8a
           disable-animations: true
+          emulator-boot-timeout: 900
           emulator-options: >-
             -no-snapshot -no-window -no-boot-anim -no-audio -camera-back none
             -gpu swiftshader_indirect -memory 4096
@@ -592,11 +594,13 @@ jobs:
       ${{ (github.event_name == 'workflow_dispatch' && (inputs.build_apk || inputs.store_release)) ||
           (github.event_name == 'push' && (github.ref == 'refs/heads/main' ||
            (startsWith(github.ref, 'refs/heads/arena/') && contains(github.event.head_commit.message, '[build-apk]')))) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
+        # Run the same ARM64 APK on native ARM runners with KVM; the visible
+        # installer flow cannot install an ARM64-only build on x86_64.
         include:
           - target: google_apis
             page_size: 4096
@@ -619,15 +623,17 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
             | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+          sudo udevadm trigger --name-match=kvm || true
+          ls -l /dev/kvm || echo '::warning title=kvm::KVM device is not available on this runner; the emulator will fall back to software acceleration.'
       - name: Install through Android's package installer
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           target: ${{ matrix.target }}
-          arch: ${{ inputs.store_release && 'arm64-v8a' || 'x86_64' }}
+          arch: arm64-v8a
           force-avd-creation: false
           disable-animations: true
+          emulator-boot-timeout: 900
           emulator-options: >-
             -no-snapshot -no-window -no-boot-anim -no-audio -camera-back none
             -gpu swiftshader_indirect
