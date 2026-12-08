@@ -491,6 +491,8 @@ jobs:
             echo "ANDROID_HOME is set: $ANDROID_HOME"
             ls -ld "$ANDROID_HOME" || true
           fi
+          mkdir -p "$HOME/.android/avd"
+          echo "ANDROID_AVD_HOME=$HOME/.android/avd" >> "$GITHUB_ENV"
 
       - name: Install Android SDK components
         run: |
@@ -571,9 +573,13 @@ jobs:
           set +e
           export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+          mkdir -p "$ANDROID_AVD_HOME"
           log="$RUNNER_TEMP/avd.log"
           ( echo no | avdmanager create avd --force -n test --package "system-images;android-35;${{ matrix.target }};x86_64" ) > "$log" 2>&1
           rc=$?
+          avdmanager list avd >> "$log" 2>&1 || true
+          ls -la "$ANDROID_AVD_HOME" >> "$log" 2>&1 || true
           if [ $rc -ne 0 ]; then
             tail -60 "$log"
             python3 - "$log" <<'PY'
@@ -585,7 +591,7 @@ jobs:
           PY
             exit $rc
           fi
-          cat "$log"
+          tail -20 "$log"
 
       - name: Launch emulator and wait for boot
         run: |
@@ -725,6 +731,8 @@ jobs:
             echo "ANDROID_HOME is set: $ANDROID_HOME"
             ls -ld "$ANDROID_HOME" || true
           fi
+          mkdir -p "$HOME/.android/avd"
+          echo "ANDROID_AVD_HOME=$HOME/.android/avd" >> "$GITHUB_ENV"
 
       - name: Install Android SDK components
         run: |
@@ -805,9 +813,13 @@ jobs:
           set +e
           export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+          mkdir -p "$ANDROID_AVD_HOME"
           log="$RUNNER_TEMP/avd.log"
           ( echo no | avdmanager create avd --force -n test --package "system-images;android-35;${{ matrix.target }};x86_64" ) > "$log" 2>&1
           rc=$?
+          avdmanager list avd >> "$log" 2>&1 || true
+          ls -la "$ANDROID_AVD_HOME" >> "$log" 2>&1 || true
           if [ $rc -ne 0 ]; then
             tail -60 "$log"
             python3 - "$log" <<'PY'
@@ -819,7 +831,7 @@ jobs:
           PY
             exit $rc
           fi
-          cat "$log"
+          tail -20 "$log"
 
       - name: Launch emulator and wait for boot
         run: |
@@ -951,6 +963,8 @@ jobs:
             echo "ANDROID_HOME is set: $ANDROID_HOME"
             ls -ld "$ANDROID_HOME" || true
           fi
+          mkdir -p "$HOME/.android/avd"
+          echo "ANDROID_AVD_HOME=$HOME/.android/avd" >> "$GITHUB_ENV"
 
       - name: Install Android SDK components
         run: |
@@ -1031,9 +1045,13 @@ jobs:
           set +e
           export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+          mkdir -p "$ANDROID_AVD_HOME"
           log="$RUNNER_TEMP/avd.log"
           ( echo no | avdmanager create avd --force -n test --package "system-images;android-35;${{ matrix.target }};x86_64" ) > "$log" 2>&1
           rc=$?
+          avdmanager list avd >> "$log" 2>&1 || true
+          ls -la "$ANDROID_AVD_HOME" >> "$log" 2>&1 || true
           if [ $rc -ne 0 ]; then
             tail -60 "$log"
             python3 - "$log" <<'PY'
@@ -1045,7 +1063,7 @@ jobs:
           PY
             exit $rc
           fi
-          cat "$log"
+          tail -20 "$log"
 
       - name: Launch emulator and wait for boot
         run: |
