@@ -413,7 +413,12 @@ jobs:
           set -euo pipefail
           aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
           test -x "$aapt"
-          python3 games/dejban/tools/verify_apk_16kb.py dist/dezhban.apk "$aapt"
+          if [ "${{ inputs.store_release }}" = 'true' ]; then
+            abis='arm64-v8a'
+          else
+            abis='arm64-v8a,x86_64'
+          fi
+          python3 games/dejban/tools/verify_apk_16kb.py dist/dezhban.apk "$aapt" "$abis"
           python3 games/dejban/tools/patch_android_manifest_config.py --verify dist/dezhban.apk
 
       - name: Upload verified APK for device check
