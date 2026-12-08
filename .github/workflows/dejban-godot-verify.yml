@@ -502,6 +502,10 @@ jobs:
           log="$RUNNER_TEMP/sdk-setup.log"
           (
             set -e
+            # Keep Java's heap small enough that a memory-constrained
+            # runner does not OOM-kill the installer mid-package.
+            export JAVA_OPTS="-Xmx1g ${JAVA_OPTS:-}"
+            export _JAVA_OPTIONS="-Xmx1g ${_JAVA_OPTIONS:-}"
             cd "$RUNNER_TEMP"
             if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
               curl -fSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip
@@ -509,23 +513,43 @@ jobs:
               mkdir -p "$ANDROID_HOME/cmdline-tools"
               unzip -o -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
               mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+              rm -f cmdline-tools.zip
             fi
+            echo "=== uname ==="; uname -a
+            echo "=== java ==="; java -version
+            echo "=== memory limit (cgroup) ==="
+            (cat /sys/fs/cgroup/memory.max || cat /sys/fs/cgroup/memory/memory.limit_in_bytes) 2>/dev/null || true
+            echo "=== free ==="; free -m || true
+            echo "=== df before ==="; df -h . "$ANDROID_HOME"
             sdkmanager --version
             yes | sdkmanager --licenses > /dev/null || echo 'sdkmanager --licenses returned non-zero; continuing'
             sdkmanager --install 'build-tools;37.0.0' platform-tools 'platforms;android-35'
             sdkmanager --install emulator
             sdkmanager --install "system-images;android-35;${{ matrix.target }};arm64-v8a"
+            echo "=== df after ==="; df -h . "$ANDROID_HOME"
           ) > "$log" 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
-            tail -80 "$log"
-            python3 - "$log" <<'PY'
+            {
+              echo "exit code: $rc"
+              echo "=== df now ==="; df -h . "$ANDROID_HOME" || true
+              echo "=== free now ==="; free -m || true
+              echo "=== cgroup memory.max ==="
+              (cat /sys/fs/cgroup/memory.max || cat /sys/fs/cgroup/memory/memory.limit_in_bytes) 2>/dev/null || true
+              echo "=== dmesg (oom-killer) ==="
+              sudo dmesg 2>/dev/null | grep -i -E 'killed process|out of memory|oom' | tail -10 || true
+            } > diag2.txt 2>&1
+            cat diag2.txt
+            python3 - "$log" diag2.txt <<'PY'
           from pathlib import Path
           import sys
-          text = Path(sys.argv[1]).read_text(errors='replace')[-9000:]
-          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-          print('::error title=dezhban-sdk-install::' + text)
+          log = Path(sys.argv[1]).read_text(errors='replace')[-6000:]
+          diag = Path(sys.argv[2]).read_text(errors='replace')[-2500:]
+          combined = ('===== sdk-setup.log (tail) =====\n' + log + '\n===== diagnostics =====\n' + diag)
+          combined = combined.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print('::error title=dezhban-sdk-install::' + combined)
           PY
+            tail -80 "$log"
             exit $rc
           fi
           tail -20 "$log"
@@ -700,6 +724,10 @@ jobs:
           log="$RUNNER_TEMP/sdk-setup.log"
           (
             set -e
+            # Keep Java's heap small enough that a memory-constrained
+            # runner does not OOM-kill the installer mid-package.
+            export JAVA_OPTS="-Xmx1g ${JAVA_OPTS:-}"
+            export _JAVA_OPTIONS="-Xmx1g ${_JAVA_OPTIONS:-}"
             cd "$RUNNER_TEMP"
             if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
               curl -fSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip
@@ -707,23 +735,43 @@ jobs:
               mkdir -p "$ANDROID_HOME/cmdline-tools"
               unzip -o -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
               mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+              rm -f cmdline-tools.zip
             fi
+            echo "=== uname ==="; uname -a
+            echo "=== java ==="; java -version
+            echo "=== memory limit (cgroup) ==="
+            (cat /sys/fs/cgroup/memory.max || cat /sys/fs/cgroup/memory/memory.limit_in_bytes) 2>/dev/null || true
+            echo "=== free ==="; free -m || true
+            echo "=== df before ==="; df -h . "$ANDROID_HOME"
             sdkmanager --version
             yes | sdkmanager --licenses > /dev/null || echo 'sdkmanager --licenses returned non-zero; continuing'
             sdkmanager --install 'build-tools;37.0.0' platform-tools 'platforms;android-35'
             sdkmanager --install emulator
             sdkmanager --install "system-images;android-35;${{ matrix.target }};arm64-v8a"
+            echo "=== df after ==="; df -h . "$ANDROID_HOME"
           ) > "$log" 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
-            tail -80 "$log"
-            python3 - "$log" <<'PY'
+            {
+              echo "exit code: $rc"
+              echo "=== df now ==="; df -h . "$ANDROID_HOME" || true
+              echo "=== free now ==="; free -m || true
+              echo "=== cgroup memory.max ==="
+              (cat /sys/fs/cgroup/memory.max || cat /sys/fs/cgroup/memory/memory.limit_in_bytes) 2>/dev/null || true
+              echo "=== dmesg (oom-killer) ==="
+              sudo dmesg 2>/dev/null | grep -i -E 'killed process|out of memory|oom' | tail -10 || true
+            } > diag2.txt 2>&1
+            cat diag2.txt
+            python3 - "$log" diag2.txt <<'PY'
           from pathlib import Path
           import sys
-          text = Path(sys.argv[1]).read_text(errors='replace')[-9000:]
-          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-          print('::error title=dezhban-sdk-install::' + text)
+          log = Path(sys.argv[1]).read_text(errors='replace')[-6000:]
+          diag = Path(sys.argv[2]).read_text(errors='replace')[-2500:]
+          combined = ('===== sdk-setup.log (tail) =====\n' + log + '\n===== diagnostics =====\n' + diag)
+          combined = combined.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print('::error title=dezhban-sdk-install::' + combined)
           PY
+            tail -80 "$log"
             exit $rc
           fi
           tail -20 "$log"
@@ -890,6 +938,10 @@ jobs:
           log="$RUNNER_TEMP/sdk-setup.log"
           (
             set -e
+            # Keep Java's heap small enough that a memory-constrained
+            # runner does not OOM-kill the installer mid-package.
+            export JAVA_OPTS="-Xmx1g ${JAVA_OPTS:-}"
+            export _JAVA_OPTIONS="-Xmx1g ${_JAVA_OPTIONS:-}"
             cd "$RUNNER_TEMP"
             if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
               curl -fSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip
@@ -897,23 +949,43 @@ jobs:
               mkdir -p "$ANDROID_HOME/cmdline-tools"
               unzip -o -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
               mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+              rm -f cmdline-tools.zip
             fi
+            echo "=== uname ==="; uname -a
+            echo "=== java ==="; java -version
+            echo "=== memory limit (cgroup) ==="
+            (cat /sys/fs/cgroup/memory.max || cat /sys/fs/cgroup/memory/memory.limit_in_bytes) 2>/dev/null || true
+            echo "=== free ==="; free -m || true
+            echo "=== df before ==="; df -h . "$ANDROID_HOME"
             sdkmanager --version
             yes | sdkmanager --licenses > /dev/null || echo 'sdkmanager --licenses returned non-zero; continuing'
             sdkmanager --install 'build-tools;37.0.0' platform-tools 'platforms;android-35'
             sdkmanager --install emulator
             sdkmanager --install "system-images;android-35;${{ matrix.target }};arm64-v8a"
+            echo "=== df after ==="; df -h . "$ANDROID_HOME"
           ) > "$log" 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
-            tail -80 "$log"
-            python3 - "$log" <<'PY'
+            {
+              echo "exit code: $rc"
+              echo "=== df now ==="; df -h . "$ANDROID_HOME" || true
+              echo "=== free now ==="; free -m || true
+              echo "=== cgroup memory.max ==="
+              (cat /sys/fs/cgroup/memory.max || cat /sys/fs/cgroup/memory/memory.limit_in_bytes) 2>/dev/null || true
+              echo "=== dmesg (oom-killer) ==="
+              sudo dmesg 2>/dev/null | grep -i -E 'killed process|out of memory|oom' | tail -10 || true
+            } > diag2.txt 2>&1
+            cat diag2.txt
+            python3 - "$log" diag2.txt <<'PY'
           from pathlib import Path
           import sys
-          text = Path(sys.argv[1]).read_text(errors='replace')[-9000:]
-          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-          print('::error title=dezhban-sdk-install::' + text)
+          log = Path(sys.argv[1]).read_text(errors='replace')[-6000:]
+          diag = Path(sys.argv[2]).read_text(errors='replace')[-2500:]
+          combined = ('===== sdk-setup.log (tail) =====\n' + log + '\n===== diagnostics =====\n' + diag)
+          combined = combined.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print('::error title=dezhban-sdk-install::' + combined)
           PY
+            tail -80 "$log"
             exit $rc
           fi
           tail -20 "$log"
