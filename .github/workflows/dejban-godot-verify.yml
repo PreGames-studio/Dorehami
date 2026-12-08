@@ -436,14 +436,14 @@ jobs:
       ${{ (github.event_name == 'workflow_dispatch' && (inputs.build_apk || inputs.store_release)) ||
           (github.event_name == 'push' && (github.ref == 'refs/heads/main' ||
            (startsWith(github.ref, 'refs/heads/arena/') && contains(github.event.head_commit.message, '[build-apk]')))) }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        # The shipping preset targets ARM64 only. Run the ARM64 system images
-        # natively (KVM on ARM) instead of translation on x86_64, which could
-        # not boot API 35 within the boot timeout.
+        # The shipping preset targets ARM64 only. x86_64 Google APIs system
+        # images bundle ARM64 translation, so the ARM64 APK installs and runs
+        # with hardware acceleration (KVM) on x86_64 runners.
         include:
           - target: google_apis
             abi: arm64-v8a
@@ -506,9 +506,21 @@ jobs:
             # runner does not OOM-kill the installer mid-package.
             export JAVA_OPTS="-Xmx1g ${JAVA_OPTS:-}"
             export _JAVA_OPTIONS="-Xmx1g ${_JAVA_OPTIONS:-}"
+            retry() {
+              local n=1
+              until "$@"; do
+                n=$((n + 1))
+                if [ "$n" -gt 3 ]; then
+                  echo "command failed after 3 attempts: $*"
+                  return 1
+                fi
+                echo "attempt $n for: $*"
+                sleep 5
+              done
+            }
             cd "$RUNNER_TEMP"
             if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-              curl -fSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip
+              curl -fSL --retry 5 --retry-delay 5 -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip
               rm -rf "$ANDROID_HOME/cmdline-tools"
               mkdir -p "$ANDROID_HOME/cmdline-tools"
               unzip -o -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
@@ -523,9 +535,9 @@ jobs:
             echo "=== df before ==="; df -h . "$ANDROID_HOME"
             sdkmanager --version
             yes | sdkmanager --licenses > /dev/null || echo 'sdkmanager --licenses returned non-zero; continuing'
-            sdkmanager --install 'build-tools;37.0.0' platform-tools 'platforms;android-35'
-            sdkmanager --install emulator
-            sdkmanager --install "system-images;android-35;${{ matrix.target }};arm64-v8a"
+            retry sdkmanager --install 'build-tools;37.0.0' platform-tools 'platforms;android-35'
+            retry sdkmanager --install emulator
+            retry sdkmanager --install "system-images;android-35;${{ matrix.target }};x86_64"
             echo "=== df after ==="; df -h . "$ANDROID_HOME"
           ) > "$log" 2>&1
           rc=$?
@@ -560,7 +572,7 @@ jobs:
           export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           log="$RUNNER_TEMP/avd.log"
-          ( echo no | avdmanager create avd --force -n test --package "system-images;android-35;${{ matrix.target }};arm64-v8a" ) > "$log" 2>&1
+          ( echo no | avdmanager create avd --force -n test --package "system-images;android-35;${{ matrix.target }};x86_64" ) > "$log" 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
             tail -60 "$log"
@@ -666,13 +678,13 @@ jobs:
       ${{ (github.event_name == 'workflow_dispatch' && (inputs.build_apk || inputs.store_release)) ||
           (github.event_name == 'push' && (github.ref == 'refs/heads/main' ||
            (startsWith(github.ref, 'refs/heads/arena/') && contains(github.event.head_commit.message, '[build-apk]')))) }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        # Exercise on the same ARM64 architecture as the shipping APK, on
-        # native ARM runners with KVM (translated ARM emulation timed out).
+        # Exercise on the same shipping APK, on x86_64 emulators with KVM;
+        # Google APIs images run ARM64 code via their translation layer.
         include:
           - scenario: locale
             target: google_apis
@@ -728,9 +740,21 @@ jobs:
             # runner does not OOM-kill the installer mid-package.
             export JAVA_OPTS="-Xmx1g ${JAVA_OPTS:-}"
             export _JAVA_OPTIONS="-Xmx1g ${_JAVA_OPTIONS:-}"
+            retry() {
+              local n=1
+              until "$@"; do
+                n=$((n + 1))
+                if [ "$n" -gt 3 ]; then
+                  echo "command failed after 3 attempts: $*"
+                  return 1
+                fi
+                echo "attempt $n for: $*"
+                sleep 5
+              done
+            }
             cd "$RUNNER_TEMP"
             if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-              curl -fSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip
+              curl -fSL --retry 5 --retry-delay 5 -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip
               rm -rf "$ANDROID_HOME/cmdline-tools"
               mkdir -p "$ANDROID_HOME/cmdline-tools"
               unzip -o -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
@@ -745,9 +769,9 @@ jobs:
             echo "=== df before ==="; df -h . "$ANDROID_HOME"
             sdkmanager --version
             yes | sdkmanager --licenses > /dev/null || echo 'sdkmanager --licenses returned non-zero; continuing'
-            sdkmanager --install 'build-tools;37.0.0' platform-tools 'platforms;android-35'
-            sdkmanager --install emulator
-            sdkmanager --install "system-images;android-35;${{ matrix.target }};arm64-v8a"
+            retry sdkmanager --install 'build-tools;37.0.0' platform-tools 'platforms;android-35'
+            retry sdkmanager --install emulator
+            retry sdkmanager --install "system-images;android-35;${{ matrix.target }};x86_64"
             echo "=== df after ==="; df -h . "$ANDROID_HOME"
           ) > "$log" 2>&1
           rc=$?
@@ -782,7 +806,7 @@ jobs:
           export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           log="$RUNNER_TEMP/avd.log"
-          ( echo no | avdmanager create avd --force -n test --package "system-images;android-35;${{ matrix.target }};arm64-v8a" ) > "$log" 2>&1
+          ( echo no | avdmanager create avd --force -n test --package "system-images;android-35;${{ matrix.target }};x86_64" ) > "$log" 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
             tail -60 "$log"
@@ -874,13 +898,13 @@ jobs:
       ${{ (github.event_name == 'workflow_dispatch' && (inputs.build_apk || inputs.store_release)) ||
           (github.event_name == 'push' && (github.ref == 'refs/heads/main' ||
            (startsWith(github.ref, 'refs/heads/arena/') && contains(github.event.head_commit.message, '[build-apk]')))) }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        # Run the same ARM64 APK on native ARM runners with KVM; the visible
-        # installer flow cannot install an ARM64-only build on x86_64.
+        # The ARM64-only build installs through the visible installer on
+        # Google APIs x86_64 images (ARM64 translation), accelerated by KVM.
         include:
           - target: google_apis
             page_size: 4096
@@ -942,9 +966,21 @@ jobs:
             # runner does not OOM-kill the installer mid-package.
             export JAVA_OPTS="-Xmx1g ${JAVA_OPTS:-}"
             export _JAVA_OPTIONS="-Xmx1g ${_JAVA_OPTIONS:-}"
+            retry() {
+              local n=1
+              until "$@"; do
+                n=$((n + 1))
+                if [ "$n" -gt 3 ]; then
+                  echo "command failed after 3 attempts: $*"
+                  return 1
+                fi
+                echo "attempt $n for: $*"
+                sleep 5
+              done
+            }
             cd "$RUNNER_TEMP"
             if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-              curl -fSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip
+              curl -fSL --retry 5 --retry-delay 5 -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip
               rm -rf "$ANDROID_HOME/cmdline-tools"
               mkdir -p "$ANDROID_HOME/cmdline-tools"
               unzip -o -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
@@ -959,9 +995,9 @@ jobs:
             echo "=== df before ==="; df -h . "$ANDROID_HOME"
             sdkmanager --version
             yes | sdkmanager --licenses > /dev/null || echo 'sdkmanager --licenses returned non-zero; continuing'
-            sdkmanager --install 'build-tools;37.0.0' platform-tools 'platforms;android-35'
-            sdkmanager --install emulator
-            sdkmanager --install "system-images;android-35;${{ matrix.target }};arm64-v8a"
+            retry sdkmanager --install 'build-tools;37.0.0' platform-tools 'platforms;android-35'
+            retry sdkmanager --install emulator
+            retry sdkmanager --install "system-images;android-35;${{ matrix.target }};x86_64"
             echo "=== df after ==="; df -h . "$ANDROID_HOME"
           ) > "$log" 2>&1
           rc=$?
@@ -996,7 +1032,7 @@ jobs:
           export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           log="$RUNNER_TEMP/avd.log"
-          ( echo no | avdmanager create avd --force -n test --package "system-images;android-35;${{ matrix.target }};arm64-v8a" ) > "$log" 2>&1
+          ( echo no | avdmanager create avd --force -n test --package "system-images;android-35;${{ matrix.target }};x86_64" ) > "$log" 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
             tail -60 "$log"
