@@ -373,16 +373,31 @@ jobs:
               -storepass "$RELEASE_STORE_PASSWORD" -alias "$RELEASE_KEY_ALIAS" 2>/dev/null \
               | awk -F': ' '/SHA256:/{print tolower($2); exit}' | tr -d ':')
           fi
-          actual=$("$tools/apksigner" verify --verbose --print-certs dist/dezhban.apk \
-            | awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print tolower($2); exit}' \
-            | tr -d ':')
+          apk_rc=0
+          apk_raw=$("$tools/apksigner" verify --verbose --print-certs dist/dezhban.apk 2>&1) || apk_rc=$?
+          echo '----- apksigner --print-certs output -----'
+          printf '%s\n' "$apk_raw"
+          echo '--------------------------------------------'
+          actual=$( { printf '%s' "$apk_raw" | tr -d '\r' \
+            | grep -i -E 'sha-?256.*digest' | head -n1 \
+            | grep -o -E '[0-9a-fA-F:]{64,}' | head -n1 \
+            | tr -d ':' | tr '[:upper:]' '[:lower:]'; } || true)
+          if [ -z "$actual" ]; then
+            # Last-resort: first standalone 64-char hex blob in the output.
+            actual=$( { printf '%s' "$apk_raw" | grep -o -E '[0-9a-fA-F]{64}' | head -n1 \
+              | tr '[:upper:]' '[:lower:]'; } || true)
+          fi
           if [ -z "$expected" ]; then
             echo 'Could not read the certificate from the decoded release keystore (checked with openssl and keytool).' >&2
             echo 'Check DEZH_RELEASE_KEYSTORE_BASE64 and DEZH_RELEASE_KEYSTORE_PASSWORD repository secrets.' >&2
             exit 1
           fi
+          if [ "$apk_rc" -ne 0 ]; then
+            echo "apksigner exited with code $apk_rc for dist/dezhban.apk." >&2
+            exit 1
+          fi
           if [ -z "$actual" ]; then
-            echo 'apksigner did not report a Signer #1 certificate SHA-256 digest for dist/dezhban.apk.' >&2
+            echo 'Could not extract the signer certificate SHA-256 digest from the apksigner output shown above.' >&2
             exit 1
           fi
           if [ "$actual" != "$expected" ]; then
