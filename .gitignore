@@ -38,3 +38,4 @@ Thumbs.db
 # Python bytecode is generated locally, not source.
 __pycache__/
 *.py[cod]
+games/dejban/godot/android/

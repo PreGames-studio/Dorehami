@@ -176,6 +176,10 @@ jobs:
             unzip -joq "$RUNNER_TEMP/templates.tpz" 'templates/android_release.apk' -d "$templates"
             test -s "$templates/android_release.apk"
           fi
+          # The Gradle build template (res://android/build) is extracted from the
+          # same archive further below; keep it until then.
+          unzip -joq "$RUNNER_TEMP/templates.tpz" 'templates/android_source.zip' -d "$RUNNER_TEMP"
+          test -s "$RUNNER_TEMP/android_source.zip"
           rm "$RUNNER_TEMP/templates.tpz"
 
       - name: Download rebuilt ARM64 libraries
@@ -204,6 +208,82 @@ jobs:
               "$RUNNER_TEMP/android_release-16k.apk" "$templates/android_release.apk"
             python3 games/dejban/tools/patch_android_manifest_config.py --verify "$templates/android_release.apk"
           fi
+
+      - name: Install the Godot Gradle build template into the project
+        run: |
+          set -euo pipefail
+          mkdir -p games/dejban/godot/android/build
+          unzip -q -o "$RUNNER_TEMP/android_source.zip" -d games/dejban/godot/android/build
+          rm "$RUNNER_TEMP/android_source.zip"
+          chmod +x games/dejban/godot/android/build/gradlew || true
+          # Tell Godot which source template is installed (must match the
+          # export preset's template version).
+          printf '4.3.stable\n' > games/dejban/godot/android/.build_version
+          printf '' > games/dejban/godot/android/build/.gdignore
+          # The Godot template pins an NDK that is never used (all native code
+          # ships inside the prebuilt AARs, which we swap for the 16 KiB-aligned
+          # builds below). Drop the pin so AGP does not require an NDK download.
+          sed -i '/ndkVersion versions\.ndkVersion/d' games/dejban/godot/android/build/build.gradle
+          ! grep -q ndkVersion games/dejban/godot/android/build/build.gradle
+          # The prebuilt path applies a locale/layout-direction/font-scale
+          # configChanges backport to the exported activity. The Gradle build
+          # merges the template's text manifest instead, so apply the same fix
+          # to it; the final APK is still verified with the same check.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('games/dejban/godot/android/build/AndroidManifest.xml')
+          text = p.read_text(encoding='utf-8')
+          old = 'android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|density|keyboard|navigation|screenLayout|uiMode"'
+          new = 'android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|density|keyboard|navigation|screenLayout|uiMode|locale|layoutDirection|fontScale"'
+          count = text.count(old)
+          if count != 1:
+              raise SystemExit(f'Expected exactly one stock configChanges attribute, found {count}')
+          p.write_text(text.replace(old, new), encoding='utf-8')
+          PY
+
+      - name: Install Android SDK components for the Gradle build
+        run: |
+          set -euo pipefail
+          SDKM=$(find "$ANDROID_HOME" -path '*cmdline-tools*/bin/sdkmanager' -type f 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$SDKM" ]; then
+            echo "sdkmanager not found under ANDROID_HOME=$ANDROID_HOME" >&2
+            exit 1
+          fi
+          retry() {
+            local n=1
+            until "$@"; do
+              n=$((n + 1))
+              if [ "$n" -gt 3 ]; then
+                echo "command failed after 3 attempts: $*" >&2
+                return 1
+              fi
+              sleep 5
+            done
+          }
+          yes | "$SDKM" --licenses >/dev/null 2>&1 || true
+          retry "$SDKM" --install 'platforms;android-34' 'build-tools;34.0.0'
+
+      - name: Patch the Godot Gradle build AARs with the 16 KiB-aligned libraries
+        run: |
+          set -euo pipefail
+          AAR_DIR=games/dejban/godot/android/build/app/libs
+          ls -la "$AAR_DIR/release" "$AAR_DIR/debug"
+          python3 games/dejban/tools/patch_godot_aar.py \
+            "$AAR_DIR/release/godot-lib.template_release.aar" "$RUNNER_TEMP/godot16k"
+          python3 games/dejban/tools/patch_godot_aar.py \
+            "$AAR_DIR/debug/godot-lib.template_debug.aar" "$RUNNER_TEMP/godot16k"
+
+      - name: Build the DezhbanBazaar Bazaar IAP plugin
+        run: |
+          set -euo pipefail
+          cd games/dejban/android/dezhban-bazaar
+          chmod +x gradlew
+          ./gradlew :plugin:assembleDebug :plugin:assembleRelease --console=plain --stacktrace
+          ADDON_DIR="$GITHUB_WORKSPACE/games/dejban/godot/addons/dezhban_bazaar/bin"
+          mkdir -p "$ADDON_DIR/debug" "$ADDON_DIR/release"
+          cp plugin/build/outputs/aar/DezhbanBazaar-debug.aar "$ADDON_DIR/debug/DezhbanBazaar-debug.aar"
+          cp plugin/build/outputs/aar/DezhbanBazaar-release.aar "$ADDON_DIR/release/DezhbanBazaar-release.aar"
+          ls -la "$ADDON_DIR/debug" "$ADDON_DIR/release"
 
       - name: Configure a temporary debug signing key
         run: |

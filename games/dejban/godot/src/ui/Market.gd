@@ -1,5 +1,7 @@
 ## بازار: دریافت «ستاره رایگان» با دیدن ۲ تبلیغ (+۵ ستاره) و خرید بسته‌های ستاره
-## (۲۰، ۸۰ و ۱۵۰ ستاره) از طریق پرداخت درون‌برنامه‌ای.
+## (۲۰، ۸۰ و ۱۵۰ ستاره) از طریق «پرداخت درون‌برنامه‌ای کافه‌بازار» (Autoload: Bazaar).
+## پرداخت واقعی فقط در نسخهٔ نصب‌شده از کافه‌بازار و پس از تنظیم کلید عمومی بازار
+## (src/autoload/Bazaar.gd) انجام می‌شود؛ در غیر این صورت دکمه‌ها غیرفعال می‌مانند.
 extends Control
 
 ## تنظیمات «ستاره رایگان» با مشاهدهٔ تبلیغ — لینک تبلیغ را بعداً در FREE_STAR_AD_URL (یا به تفکیک
@@ -52,6 +54,7 @@ func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	if Style.theme != null:
 		theme = Style.theme
+	Bazaar.payment_finished.connect(_on_payment_finished)
 	_build()
 	Audio.play_music("music_menu")
 	Ui.fade_in(self, 0.25)
@@ -241,12 +244,24 @@ func _on_watch_free_star_ad() -> void:
 			]
 
 func _on_buy_pack(pack: Dictionary) -> void:
-	# آمادهٔ اتصال به درگاه پرداخت درون‌برنامه‌ای
+	var pack_id := String(pack["id"])
+	if Bazaar.buy(pack_id):
+		Audio.ui_click()
+		if _notice_label != null:
+			_notice_label.text = "در حال ارتباط با کافه‌بازار…"
+		return
 	Audio.play("deny")
 	if _notice_label != null:
-		_notice_label.text = "خرید «%s» به مبلغ %s — درگاه پرداخت به‌زودی متصل می‌شود" % [
-			String(pack["title"]), String(pack["price_text"])
-		]
+		_notice_label.text = "خرید «%s» فقط پس از نصب بازی از کافه‌بازار فعال می‌شود" % String(pack["title"])
+
+func _on_payment_finished(_pack_id: String, success: bool, message: String) -> void:
+	if success:
+		Audio.play("star")
+	else:
+		Audio.play("deny")
+	if _notice_label != null:
+		_notice_label.text = message
+	_refresh_market_ui()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
