@@ -12,10 +12,9 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        // Poolakey (Cafe Bazaar's official IAB SDK) is published via jitpack.
-        maven("https://jitpack.io")
     }
 }
 
 rootProject.name = "dezhban-bazaar"
-include(":plugin")
+include(":plugin", ":poolakey")
+project(":poolakey").projectDir = file("vendor/poolakey")

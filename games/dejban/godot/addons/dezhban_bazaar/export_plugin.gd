@@ -4,10 +4,11 @@ extends EditorPlugin
 # Godot v2 Android plugin registrar for DezhbanBazaar (Cafe Bazaar IAB).
 #
 # The AAR binaries are NOT committed to git — CI builds them from
-# games/dejban/android/dezhban-bazaar and copies them into this addon's bin/
-# directory before the export (see .github/workflows/dejban-godot-verify.yml).
-# The export plugin below advertises those binaries plus the Poolakey maven
-# coordinates so the Gradle build links the billing SDK.
+# games/dejban/android/dezhban-bazaar (vendored Poolakey + DezhbanBazaar) and
+# copies them into this addon's bin/ directory before the export (see
+# .github/workflows/dejban-godot-verify.yml). Both AARs are required:
+# DezhbanBazaar is the Godot plugin init class; poolakey carries the billing
+# code and the BillingReceiver.
 var export_plugin : AndroidExportPlugin
 
 func _enter_tree():
@@ -28,15 +29,14 @@ class AndroidExportPlugin extends EditorExportPlugin:
 
 	func _get_android_libraries(platform, debug):
 		if debug:
-			return PackedStringArray(["dezhban_bazaar/bin/debug/DezhbanBazaar-debug.aar"])
-		return PackedStringArray(["dezhban_bazaar/bin/release/DezhbanBazaar-release.aar"])
-
-	func _get_android_dependencies(platform, debug):
-		# Cafe Bazaar's official IAB SDK, published on jitpack.
-		return PackedStringArray(["com.github.cafebazaar.Poolakey:poolakey:f48fff5"])
-
-	func _get_android_dependencies_maven_repos(platform, debug):
-		return PackedStringArray(["https://jitpack.io"])
+			return PackedStringArray([
+				"dezhban_bazaar/bin/debug/poolakey-debug.aar",
+				"dezhban_bazaar/bin/debug/DezhbanBazaar-debug.aar",
+			])
+		return PackedStringArray([
+			"dezhban_bazaar/bin/release/poolakey-release.aar",
+			"dezhban_bazaar/bin/release/DezhbanBazaar-release.aar",
+		])
 
 	func _get_name():
 		return _plugin_name

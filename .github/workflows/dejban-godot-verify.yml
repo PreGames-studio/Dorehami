@@ -284,9 +284,11 @@ jobs:
           set -euo pipefail
           cd games/dejban/android/dezhban-bazaar
           chmod +x gradlew
-          ./gradlew :plugin:assembleDebug :plugin:assembleRelease --console=plain --stacktrace
+          ./gradlew :poolakey:assembleDebug :poolakey:assembleRelease :plugin:assembleDebug :plugin:assembleRelease --console=plain --stacktrace
           ADDON_DIR="$GITHUB_WORKSPACE/games/dejban/godot/addons/dezhban_bazaar/bin"
           mkdir -p "$ADDON_DIR/debug" "$ADDON_DIR/release"
+          cp vendor/poolakey/build/outputs/aar/poolakey-debug.aar "$ADDON_DIR/debug/poolakey-debug.aar"
+          cp vendor/poolakey/build/outputs/aar/poolakey-release.aar "$ADDON_DIR/release/poolakey-release.aar"
           cp plugin/build/outputs/aar/DezhbanBazaar-debug.aar "$ADDON_DIR/debug/DezhbanBazaar-debug.aar"
           cp plugin/build/outputs/aar/DezhbanBazaar-release.aar "$ADDON_DIR/release/DezhbanBazaar-release.aar"
           ls -la "$ADDON_DIR/debug" "$ADDON_DIR/release"

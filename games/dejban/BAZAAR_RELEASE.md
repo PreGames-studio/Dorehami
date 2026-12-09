@@ -27,7 +27,7 @@ Workflow باید ساخت Godot release، تطبیق SHA-256 گواهی APK ب�
 
 ## پرداخت درون‌برنامه‌ای (Bazaar IAB)
 
-از نسخهٔ جاری، دژبان با پلاگین بومی `DezhbanBazaar` (پوشهٔ `games/dejban/android/dezhban-bazaar`) از «پرداخت درون‌برنامه‌ای کافه‌بازار» استفاده می‌کند. Godot از نسخهٔ ۴.۳ به **Gradle build** نیاز دارد، پس workflow هنگام ساخت، قالب Gradle را از export templates استخراج می‌کند و پلاگین را از همان‌جا می‌سازد.
+از نسخهٔ جاری، دژبان با پلاگین بومی `DezhbanBazaar` (پوشهٔ `games/dejban/android/dezhban-bazaar`) از «پرداخت درون‌برنامه‌ای کافه‌بازار» استفاده می‌کند. SDK رسمی بازار (Poolakey) به‌صورت **وندور** شده داخل `vendor/poolakey` قرار دارد (لایسنس Apache-2.0؛ هیچ وابستگی خارجی به jitpack در زمان بیلد نیست) و هنگام اکسپورت، هر دو AAR (پلاگین و poolakey) وارد APK می‌شوند. Godot از نسخهٔ ۴.۳ به **Gradle build** نیاز دارد، پس workflow هنگام ساخت، قالب Gradle را از export templates استخراج می‌کند و پلاگین را از همان‌جا می‌سازد.
 
 ### کارهای پنل بازار (یک‌بار، توسط صاحب برنامه)
 
