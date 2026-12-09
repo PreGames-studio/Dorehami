@@ -7,7 +7,7 @@ config_version=5
 
 config/name="دژبان"
 config/description="نگهبانان آخرین دژ — بازی دفاع از قلعه"
-config/version="1.0.0"
+config/version="1.1.0"
 run/main_scene="res://scenes/Splash.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
 config/icon="res://icon.svg"
