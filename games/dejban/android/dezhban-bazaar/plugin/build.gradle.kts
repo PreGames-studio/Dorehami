@@ -37,8 +37,8 @@ android {
 dependencies {
     // Godot 4.3 Android library (provided by the exported APK at runtime).
     implementation("org.godotengine:godot:4.3.stable")
-    // Cafe Bazaar's official In-App Billing SDK. The matching maven repo and
-    // dependency are also advertised to the Godot export via
-    // addons/dezhban_bazaar/export_plugin.gd (_get_android_dependencies*).
-    implementation("com.github.cafebazaar.Poolakey:poolakey:f48fff5")
+    // Cafe Bazaar's official In-App Billing SDK (Poolakey), vendored under
+    // vendor/poolakey (see NOTICE.md). Its release AAR is also shipped as
+    // part of the DezhbanBazaar plugin (see addons/dezhban_bazaar).
+    implementation(project(":poolakey"))
 }
