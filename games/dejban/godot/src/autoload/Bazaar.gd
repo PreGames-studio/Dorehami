@@ -20,7 +20,7 @@ extends Node
 
 signal payment_finished(pack_id: String, success: bool, message: String)
 
-const PUBLIC_KEY := ""
+const PUBLIC_KEY := "MIHNMA0GCSqGSIb3DQEBAQUAA4G7ADCBtwKBrwDNKYkWVrRKaICQumePvKzzy/WJEL7IRKWr7cQ3IKwS0L2AL0jtCR3z+VTijLQaLMcRPJc/t0DEnCR1g5fs5dO0QEgvgzs/CMcI581kG/+Rzi5tGsHpLnhxzKO/zCAKzmPYRsNOQVPwuVc8erX06pp6/9qFjIDOQ8C0pWwYNWBdZCulgs/PJm5zj/bYCGUTMJHymx00RhtF16+7Drjbk430Lwkwy/2ORPlQaenxAJUCAwEAAQ=="
 const STAR_PACKS := {
 	"stars_20": 20,
 	"stars_80": 80,
