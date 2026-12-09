@@ -21,6 +21,11 @@ Game="*res://src/autoload/Game.gd"
 Audio="*res://src/autoload/Audio.gd"
 Style="*res://src/autoload/Style.gd"
 Ui="*res://src/autoload/Ui.gd"
+Bazaar="*res://src/autoload/Bazaar.gd"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/dezhban_bazaar/plugin.cfg")
 
 [display]
 

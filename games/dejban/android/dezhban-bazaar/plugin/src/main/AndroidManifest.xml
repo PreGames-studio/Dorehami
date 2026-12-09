@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Dezhban Bazaar IAP plugin.
+
+  The org.godotengine.plugin.v2 meta-data is what the Godot engine uses to
+  discover and register the plugin. The <queries> and <uses-permission>
+  entries are merged into the exported application's manifest by the manifest
+  merger (library manifests contribute their permission/query elements).
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="com.farsitel.bazaar.permission.PAY_THROUGH_BAZAAR" />
+
+    <queries>
+        <package android:name="com.farsitel.bazaar" />
+    </queries>
+
+    <application>
+        <meta-data
+            android:name="org.godotengine.plugin.v2.${godotPluginName}"
+            android:value="com.gf2227.dezhban.bazaar.DezhbanBazaar" />
+    </application>
+</manifest>
