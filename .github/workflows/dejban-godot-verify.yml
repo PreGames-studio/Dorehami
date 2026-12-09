@@ -266,12 +266,18 @@ jobs:
       - name: Patch the Godot Gradle build AARs with the 16 KiB-aligned libraries
         run: |
           set -euo pipefail
-          AAR_DIR=games/dejban/godot/android/build/app/libs
-          ls -la "$AAR_DIR/release" "$AAR_DIR/debug"
+          REL_AAR=$(find games/dejban/godot/android/build -name 'godot-lib.template_release.aar' | head -n 1)
+          DBG_AAR=$(find games/dejban/godot/android/build -name 'godot-lib.template_debug.aar' | head -n 1)
+          if [ -z "$REL_AAR" ] || [ -z "$DBG_AAR" ]; then
+            echo 'Godot gradle build template AARs not found; layout of android_source.zip differs from expected:' >&2
+            find games/dejban/godot/android/build -maxdepth 3 | head -n 50 >&2
+            exit 1
+          fi
+          ls -la "$REL_AAR" "$DBG_AAR"
           python3 games/dejban/tools/patch_godot_aar.py \
-            "$AAR_DIR/release/godot-lib.template_release.aar" "$RUNNER_TEMP/godot16k"
+            "$REL_AAR" "$RUNNER_TEMP/godot16k"
           python3 games/dejban/tools/patch_godot_aar.py \
-            "$AAR_DIR/debug/godot-lib.template_debug.aar" "$RUNNER_TEMP/godot16k"
+            "$DBG_AAR" "$RUNNER_TEMP/godot16k"
 
       - name: Build the DezhbanBazaar Bazaar IAP plugin
         run: |
