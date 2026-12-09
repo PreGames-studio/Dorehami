@@ -35,8 +35,18 @@ android {
 }
 
 dependencies {
-    // Godot 4.3 Android library (provided by the exported APK at runtime).
-    implementation("org.godotengine:godot:4.3.stable")
+    // Godot 4.3 Android library, consumed at runtime by the exported APK.
+    // There is no stable remote maven coordinate for it, so CI copies
+    // godot-lib.template_release.aar (from the Godot export templates) into
+    // godot-lib/ before building; see .github/workflows/dejban-godot-verify.yml.
+    val godotAar = rootProject.file("godot-lib/godot-lib.aar")
+    if (!godotAar.isFile) {
+        throw GradleException(
+            "Missing ${'$'}godotAar — copy godot-lib.template_release.aar from the " +
+            "Godot 4.3 export templates into godot-lib/ (CI does this automatically)."
+        )
+    }
+    compileOnly(files(godotAar))
     // Cafe Bazaar's official In-App Billing SDK (Poolakey), vendored under
     // vendor/poolakey (see NOTICE.md). Its release AAR is also shipped as
     // part of the DezhbanBazaar plugin (see addons/dezhban_bazaar).

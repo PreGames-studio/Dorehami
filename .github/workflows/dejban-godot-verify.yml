@@ -282,6 +282,10 @@ jobs:
       - name: Build the DezhbanBazaar Bazaar IAP plugin
         run: |
           set -euo pipefail
+          GODOT_AAR=$(find games/dejban/godot/android/build -name 'godot-lib.template_release.aar' | head -n 1)
+          test -n "$GODOT_AAR"
+          mkdir -p games/dejban/android/dezhban-bazaar/godot-lib
+          cp "$GODOT_AAR" games/dejban/android/dezhban-bazaar/godot-lib/godot-lib.aar
           cd games/dejban/android/dezhban-bazaar
           chmod +x gradlew
           ./gradlew :poolakey:assembleDebug :poolakey:assembleRelease :plugin:assembleDebug :plugin:assembleRelease --console=plain --stacktrace

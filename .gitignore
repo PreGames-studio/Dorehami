@@ -23,6 +23,11 @@ server.env
 # Transfer-only artifact (zip used to move the architecture between computers)
 dorehami-architecture.zip
 
+# CI-copied Godot AAR for local plugin builds (copied from export templates)
+games/dejban/android/dezhban-bazaar/godot-lib/
+# Plugin AARs produced by CI — built, not committed
+games/dejban/godot/addons/dezhban_bazaar/bin/
+
 # Android native build leftovers
 captures/
 .externalNativeBuild/
